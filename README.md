@@ -12,7 +12,8 @@
 - **悬浮**：看每档额度和重置时间。
 - **点一下**：吓它一跳。
 - **按住拖动**：换位置，会记住。
-- **右键胶囊或托盘图标**：隐藏、刷新、开机时启动、退出。
+- **右键胶囊或托盘图标**：隐藏、刷新、改名字、开机时启动、退出。
+- **改名字**：给两个小机器人起自己喜欢的名字，最多 12 个字；留空就恢复原名。
 
 胶囊上的数字是**最紧的一档剩余额度**，例如 5 小时剩 93%、每周剩 91%，就显示 91%。低于 30% 变黄，低于 10% 变红。
 
@@ -56,7 +57,7 @@
 npm test
 ```
 
-`npm run shots` 把所有表情存到 `shots/moods.png`；`node test/live.js` 启动真实窗口走一遍交互；`node test/close.js` 检查关闭窗口时不报错。
+`npm run shots` 把所有表情存到 `shots/moods.png`；`node test/live.js` 启动真实窗口走一遍交互；`node test/close.js` 检查关闭窗口时不报错；`node test/rename.js` 检查改名。
 
 加新的 AI：在 `src/providers/` 写一个带 `poll()` 的类（返回 `activity`、`tasks`、`windows`、`updatedAt`、`problem`），在 `src/main.js` 的 `bots`、`src/ui/app.js` 的列表和 `OWNERS`和 `src/ui/bot.js` 的 `CAST` 各加一项。
 

@@ -45,6 +45,7 @@
     constructor(id, parent) {
       this.id = id
       this.cast = CAST[id]
+      this.name = this.cast.name // 用户可以改
       this.mood = 'idle'
       this.moodAt = 0
       this.cur = { x: 0, y: 0, rot: 0, sx: 1, sy: 1, gx: 0, gy: 0, w: 1, h: 1, tilt: 0, arc: 0, ant: 0 }

@@ -23,7 +23,7 @@ body { background: transparent; overflow: hidden; user-select: none; color: var(
 body[data-side=right] #bubble { left: 8px; } body[data-side=right] #bubble::after { right: -5px; }
 body[data-side=left] #bubble { left: 114px; } body[data-side=left] #bubble::after { left: -5px; }
 .head { display: flex; align-items: baseline; gap: 8px; }
-.head strong { font-size: 15px; } .head span, small { color: var(--dim); font-size: 12px; }
+.head strong { font-size: 15px; } .head span { white-space: nowrap; } .head span, small { color: var(--dim); font-size: 12px; }
 .say { margin-bottom: 10px; }
 .quota + .quota { margin-top: 10px; }
 .pair { display: flex; justify-content: space-between; } .pair b { font-weight: 600; font-variant-numeric: tabular-nums; }

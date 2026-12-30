@@ -5,20 +5,26 @@ const path = require('node:path')
 const { view, ResetWatcher } = require('./quota')
 const { Activity } = require('./activity')
 const { pickTasks } = require('./tasks')
+const { cleanNames, loadNames } = require('./names')
 const { ClaudeProvider } = require('./providers/claude')
 const { CodexProvider } = require('./providers/codex')
 const G = require('./ui/geometry')
 
 const SHOTS = process.argv.includes('--shots')
-if (SHOTS || process.argv.includes('--test')) app.setPath('userData', path.join(app.getPath('temp'), 'ai-capsule-test'))
+const TEST = process.argv.includes('--test')
+if (SHOTS || TEST) app.setPath('userData', path.join(app.getPath('temp'), 'ai-capsule-test'))
 else if (!app.requestSingleInstanceLock()) app.exit(0)
 
-const claude = new ClaudeProvider()
+// 测试时用假额度，不联网，免得反复启动把真正的查询次数用完
+const fakeUsage = async () => Response.json({ five_hour: { utilization: 20, resets_at: new Date(Date.now() + 3600e3) }, seven_day: { utilization: 30, resets_at: new Date(Date.now() + 864e5) } })
+const claude = new ClaudeProvider(undefined, TEST ? { fetch: fakeUsage, renew: async () => {} } : {})
 const bots = [
   { id: 'claude', provider: claude, activity: new Activity(), resets: new ResetWatcher() },
   { id: 'codex', provider: new CodexProvider(), activity: new Activity(), resets: new ResetWatcher() }
 ]
 const size = G.windowSize(bots.length)
+const ids = bots.map((b) => b.id)
+let names = {}, renameWin = null
 // home 是用户放的位置；pos 是实际位置，任务栏变高放不下时会临时往上让
 let win, tray, drag = null, home = null, pos = null, open = false, tasksH = G.tasksH(false), lastCursor = '', inside = false
 
@@ -76,7 +82,7 @@ function pushState() {
     const done = b.activity.update(s.activity, now)
     if (done && b.id === 'claude') claude.refresh('task')
     return {
-      id: b.id, activity: s.activity, problem: s.problem, updatedAt: s.updatedAt,
+      id: b.id, name: names[b.id] || null, activity: s.activity, problem: s.problem, updatedAt: s.updatedAt,
       done, reset: b.resets.update(s.windows, now), ...view(s.windows, now)
     }
   })
@@ -86,11 +92,32 @@ function pushState() {
   claude.refresh('timer')
 }
 
+// ---- 改名 ----
+const namesFile = () => path.join(app.getPath('userData'), 'names.json')
+function openRename() {
+  if (renameWin) return renameWin.focus()
+  renameWin = new BrowserWindow({
+    width: 340, height: 220, useContentSize: true, show: false, resizable: false, maximizable: false, minimizable: false, fullscreenable: false,
+    title: '改名字', backgroundColor: '#0c0c0e', webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false }
+  })
+  lockDown(renameWin)
+  renameWin.once('ready-to-show', () => renameWin.show())
+  renameWin.on('closed', () => { renameWin = null })
+  renameWin.loadFile(path.join(__dirname, 'ui', 'rename.html'))
+}
+function saveNames(raw) {
+  names = cleanNames(raw, ids)
+  fs.writeFile(namesFile(), JSON.stringify(names), () => {})
+  renameWin?.close()
+  pushState()
+}
+
 // ---- 菜单 ----
 function menu() {
   return Menu.buildFromTemplate([
     { label: win.isVisible() ? '隐藏胶囊' : '显示胶囊', click: () => toggle() },
     { label: '立即刷新额度', click: () => claude.refresh('user').then(pushState) },
+    { label: '改名字…', click: openRename },
     { label: '开机时启动', type: 'checkbox', checked: app.getLoginItemSettings(loginArgs()).openAtLogin,
       click: (i) => { app.setLoginItemSettings({ ...loginArgs(), openAtLogin: i.checked }); syncTray() } },
     { type: 'separator' },
@@ -121,6 +148,11 @@ function trayIcon() {
 // 实测 Windows 11 + Electron 45：只有 screen-saver 级别真的会置顶，创建选项和 floating 都无效
 function keepOnTop() { if (!win.isAlwaysOnTop()) win.setAlwaysOnTop(true, 'screen-saver') }
 
+function lockDown(w) {
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  w.webContents.on('will-navigate', (e) => e.preventDefault())
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: size.width, height: size.height, show: false, frame: false, transparent: true, resizable: false,
@@ -128,13 +160,13 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
   })
   win.setIgnoreMouseEvents(true)
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  win.webContents.on('will-navigate', (e) => e.preventDefault())
+  lockDown(win)
 }
 
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   if (SHOTS) return require('../test/shots').run()
+  names = loadNames(namesFile(), ids)
   createWindow()
   home = loadPosition()
   await win.loadFile(path.join(__dirname, 'ui', 'index.html'))
@@ -160,6 +192,8 @@ app.whenReady().then(async () => {
     else win.webContents.send('poke', G.slotAt(dy, bots.length))
   })
   ipcMain.on('menu', () => { drag = null; menu().popup({ window: win }) })
+  ipcMain.handle('get-names', () => names)
+  ipcMain.on('save-names', (_e, raw) => saveNames(raw))
   screen.on('display-metrics-changed', settle)
   screen.on('display-removed', settle)
 
@@ -170,6 +204,7 @@ app.whenReady().then(async () => {
     screen.off('display-metrics-changed', settle)
     screen.off('display-removed', settle)
     tray.destroy()
+    app.quit() // 改名窗口可能还开着，不等它
   })
   pushState()
 })

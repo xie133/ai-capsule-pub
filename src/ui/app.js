@@ -17,7 +17,7 @@
 
   function fillBubble(box, bot, s, now) {
     const head = node('div', 'head')
-    head.append(node('strong', '', bot.cast.name), node('span', '', `${bot.cast.title}${DOING[s.activity] ? ' · ' + DOING[s.activity] : ''}`))
+    head.append(node('strong', '', bot.name), node('span', '', `${bot.cast.title}${DOING[s.activity] ? ' · ' + DOING[s.activity] : ''}`))
     const parts = [head, node('p', 'say', bot.line())]
     for (const r of s.rows) {
       const row = node('div', 'quota'), top = node('div', 'pair'), bar = node('div', 'bar'), fill = node('i', '')
@@ -123,6 +123,7 @@
     s.bots.forEach((d, i) => {
       const it = items[i]
       it.data = d
+      it.bot.name = d.name || it.bot.cast.name
       it.num.textContent = d.remaining === null ? '–' : `${d.remaining}%`
       it.bot.setQuota(d.remaining)
       if (d.done) { it.doneUntil = now + 4500; confetti(it.slot, it.bot) }
