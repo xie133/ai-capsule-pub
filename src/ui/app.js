@@ -33,6 +33,38 @@
     box.replaceChildren(...parts)
   }
 
+  const OWNERS = { claude: 'Claude', codex: 'Codex' }
+  function ago(ms) {
+    const m = Math.floor(ms / 60e3)
+    return m < 1 ? '刚刚' : m < 60 ? `${m} 分钟前` : `${Math.floor(m / 60)} 小时前`
+  }
+  function taskLine(t, now) {
+    if (t.state === 'idle') return `空闲 · ${ago(now - t.at)}`
+    return t.state === 'waiting' ? ['等你确认', t.doing].filter(Boolean).join(' · ') : t.doing
+  }
+  function fillTasks(box, { tasks, more, open, waiting, busy }, now) {
+    const bar = node('div', 'tasks-bar'), counts = [['waiting', waiting], ['busy', busy]].filter(([, n]) => n)
+    if (open || !counts.length) bar.append(node('span', '', '任务'))
+    for (const [state, n] of counts) {
+      const c = node('span', 'count'); c.dataset.state = state
+      c.append(node('i', 'dot'), node('b', '', open ? `${n} 个${state === 'busy' ? '运行中' : '等你确认'}` : String(n)))
+      bar.append(c)
+    }
+    bar.append(node('i', 'chevron'))
+    box.classList.toggle('open', open)
+    if (!open) return box.replaceChildren(bar)
+    const rows = tasks.map((t) => {
+      const row = node('div', 'task'), head = node('div', 'task-head'), owner = node('b', 'owner', OWNERS[t.owner] || t.owner)
+      row.dataset.state = t.state; owner.dataset.owner = t.owner
+      head.append(node('i', 'dot'), owner, node('span', 'title', t.title))
+      row.append(head, node('div', 'doing', taskLine(t, now)))
+      return row
+    })
+    if (!rows.length) rows.push(node('div', 'task none', '最近 24 小时没有任务'))
+    if (more) rows.push(node('div', 'more', `还有 ${more} 个`))
+    box.replaceChildren(bar, ...rows)
+  }
+
   function confetti(slot, bot) {
     if (calmQuery.matches) return
     for (let i = 0; i < 14; i++) {
@@ -53,29 +85,36 @@
     slot.append(num); parent.append(slot)
     return { slot, bot, num, data: { activity: 'idle', problem: 'loading', rows: [], remaining: null }, pokeUntil: 0, doneUntil: 0, resetUntil: 0 }
   }
-  Object.assign(window, { makeSlot, fillBubble, confetti })
+  Object.assign(window, { makeSlot, fillBubble, fillTasks, confetti })
   if (!window.capsule) return // 截图页只用上面的零件
 
-  const capsule = $('capsule'), bubble = $('bubble')
+  const capsule = $('capsule'), bubble = $('bubble'), tasks = $('tasks')
   const items = ['claude', 'codex'].map((id) => makeSlot(id, capsule))
-  let cursor = { x: 0, y: 0, inside: false }, idleSec = 0, shown = -1, last = 0
+  let cursor = { x: 0, y: 0, inside: false }, idleSec = 0, shown = -1, last = 0, open = false
   const size = G.windowSize(items.length)
   capsule.style.height = `${size.capsuleH}px`; capsule.style.top = `${G.PAD_Y}px`
+  tasks.style.top = `${G.tasksTop(size.capsuleH)}px`
 
   const paint = () => {
     if (shown < 0) return
     fillBubble(bubble, items[shown].bot, items[shown].data, Date.now())
     const slotY = G.PAD_Y + G.CAP_PAD + G.SLOT_H * shown + 38, h = bubble.offsetHeight
-    const top = Math.min(size.height - h - 4, Math.max(4, slotY - h / 2))
+    const top = Math.max(4, Math.min(G.tasksTop(size.capsuleH) - h - 4, slotY - h / 2))
     bubble.style.top = `${top}px`
     bubble.style.setProperty('--tip', `${slotY - top}px`)
   }
-  capsule.addEventListener('pointerdown', (e) => { if (e.button === 0) { capsule.setPointerCapture(e.pointerId); window.capsule.press() } })
-  capsule.addEventListener('pointerup', (e) => { if (e.button === 0) window.capsule.release() })
-  capsule.addEventListener('pointercancel', () => window.capsule.release())
-  capsule.addEventListener('contextmenu', (e) => { e.preventDefault(); window.capsule.menu() })
+  for (const el of [capsule, tasks]) {
+    el.addEventListener('pointerdown', (e) => { if (e.button === 0) { el.setPointerCapture(e.pointerId); window.capsule.press() } })
+    el.addEventListener('pointerup', (e) => { if (e.button === 0) window.capsule.release() })
+    el.addEventListener('pointercancel', () => window.capsule.release())
+    el.addEventListener('contextmenu', (e) => { e.preventDefault(); window.capsule.menu() })
+  }
+  const layoutTasks = () => {
+    tasks.style.left = `${G.tasksLeft(document.body.dataset.side, open)}px`
+    tasks.style.width = `${G.tasksW(open)}px`
+  }
 
-  window.capsule.onSide((side) => { document.body.dataset.side = side; capsule.style.left = `${G.capsuleLeft(side)}px` })
+  window.capsule.onSide((side) => { document.body.dataset.side = side; capsule.style.left = `${G.capsuleLeft(side)}px`; layoutTasks() })
   window.capsule.onCursor((c) => { cursor = c })
   window.capsule.onPoke((i) => { items[i].pokeUntil = Date.now() + 1100 })
   window.capsule.onState((s) => {
@@ -89,6 +128,9 @@
       if (d.done) { it.doneUntil = now + 4500; confetti(it.slot, it.bot) }
       if (d.reset) { it.resetUntil = now + 6000; confetti(it.slot, it.bot); setTimeout(() => confetti(it.slot, it.bot), 900) }
     })
+    open = s.open
+    layoutTasks()
+    fillTasks(tasks, s, now)
     paint()
   })
 

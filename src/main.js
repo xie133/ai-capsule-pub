@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { view, ResetWatcher } = require('./quota')
 const { Activity } = require('./activity')
+const { pickTasks } = require('./tasks')
 const { ClaudeProvider } = require('./providers/claude')
 const { CodexProvider } = require('./providers/codex')
 const G = require('./ui/geometry')
@@ -18,7 +19,8 @@ const bots = [
   { id: 'codex', provider: new CodexProvider(), activity: new Activity(), resets: new ResetWatcher() }
 ]
 const size = G.windowSize(bots.length)
-let win, tray, drag = null, pos = null, lastCursor = '', inside = false
+// home 是用户放的位置；pos 是实际位置，任务栏变高放不下时会临时往上让
+let win, tray, drag = null, home = null, pos = null, open = false, tasksH = G.tasksH(false), lastCursor = '', inside = false
 
 // ---- 位置 ----
 const settingsFile = () => path.join(app.getPath('userData'), 'position.json')
@@ -31,11 +33,12 @@ function loadPosition() {
   return { x: a.x + a.width - G.CAPSULE_W - 16, y: a.y + Math.round((a.height - size.capsuleH) / 2) }
 }
 function settle() {
-  // 胶囊留在屏幕内；靠哪边，气泡就往另一边开
-  const a = screen.getDisplayNearestPoint({ x: Math.round(pos.x), y: Math.round(pos.y) }).workArea
-  pos.x = Math.round(Math.min(a.x + a.width - G.CAPSULE_W - 8, Math.max(a.x + 8, pos.x)))
-  pos.y = Math.round(Math.min(a.y + a.height - size.capsuleH - 8, Math.max(a.y + 8, pos.y)))
-  pos.side = pos.x + G.CAPSULE_W / 2 > a.x + a.width / 2 ? 'right' : 'left'
+  // 胶囊和任务栏都留在屏幕内；靠哪边，气泡就往另一边开
+  const a = screen.getDisplayNearestPoint({ x: Math.round(home.x), y: Math.round(home.y) }).workArea
+  const below = size.capsuleH + G.TASKS_GAP + tasksH + 8
+  const x = Math.round(Math.min(a.x + a.width - G.CAPSULE_W - 8, Math.max(a.x + 8, home.x)))
+  const y = Math.round(Math.max(a.y + 8, Math.min(a.y + a.height - below, home.y)))
+  pos = { x, y, side: x + G.CAPSULE_W / 2 > a.x + a.width / 2 ? 'right' : 'left' }
   win.webContents.send('side', pos.side)
   place()
 }
@@ -45,7 +48,7 @@ function place() {
   })
 }
 
-// ---- 鼠标：窗口平时让鼠标穿过，只有指着胶囊时才接收点击 ----
+// ---- 鼠标：窗口平时让鼠标穿过，只有指着胶囊或任务栏时才接收点击 ----
 function trackCursor() {
   if (!win.isVisible()) return
   const c = screen.getCursorScreenPoint()
@@ -57,16 +60,19 @@ function trackCursor() {
   if (key === lastCursor) return
   lastCursor = key
   const x = c.x - pos.x, y = c.y - pos.y
-  const now = Boolean(drag) || G.inCapsule(x, y, size.capsuleH)
-  if (now !== inside) { inside = now; win.setIgnoreMouseEvents(!inside) }
-  win.webContents.send('cursor', { x, y, inside })
+  const onTasks = drag ? drag.onTasks : G.inTasks(x, y, size.capsuleH, pos.side, open, tasksH)
+  const onCapsule = drag ? !drag.onTasks : G.inCapsule(x, y, size.capsuleH)
+  if ((onTasks || onCapsule) !== inside) { inside = !inside; win.setIgnoreMouseEvents(!inside) }
+  win.webContents.send('cursor', { x, y, inside: onCapsule })
 }
 
 // ---- 数据 ----
 function pushState() {
-  const now = Date.now()
+  if (win.isDestroyed()) return // 刷新额度是异步的，回来时窗口可能已经关了
+  const now = Date.now(), all = []
   const state = bots.map((b) => {
     const s = b.provider.poll(now)
+    all.push(...s.tasks.map((t) => ({ ...t, owner: b.id })))
     const done = b.activity.update(s.activity, now)
     if (done && b.id === 'claude') claude.refresh('task')
     return {
@@ -74,7 +80,9 @@ function pushState() {
       done, reset: b.resets.update(s.windows, now), ...view(s.windows, now)
     }
   })
-  win.webContents.send('state', { bots: state, idleSec: powerMonitor.getSystemIdleTime() })
+  const list = pickTasks(all, now, G.MAX_TASKS), h = G.tasksH(open, list.tasks.length, list.more)
+  if (h !== tasksH) { tasksH = h; if (!drag) settle() }
+  win.webContents.send('state', { bots: state, ...list, open, idleSec: powerMonitor.getSystemIdleTime() })
   claude.refresh('timer')
 }
 
@@ -128,7 +136,7 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   if (SHOTS) return require('../test/shots').run()
   createWindow()
-  pos = loadPosition()
+  home = loadPosition()
   await win.loadFile(path.join(__dirname, 'ui', 'index.html'))
   settle()
   win.showInactive()
@@ -140,22 +148,29 @@ app.whenReady().then(async () => {
 
   ipcMain.on('press', () => {
     const c = screen.getCursorScreenPoint()
-    drag = { from: c, dx: c.x - pos.x, dy: c.y - pos.y, moved: false }
+    const dx = c.x - pos.x, dy = c.y - pos.y
+    drag = { from: c, dx, dy, moved: false, onTasks: G.inTasks(dx, dy, size.capsuleH, pos.side, open, tasksH) }
   })
   ipcMain.on('release', () => {
     if (!drag) return
-    const { moved, dy } = drag
+    const { moved, dy, onTasks } = drag
     drag = null
-    if (moved) { settle(); fs.writeFile(settingsFile(), JSON.stringify(pos), () => {}) }
+    if (moved) { home = { x: pos.x, y: pos.y }; settle(); fs.writeFile(settingsFile(), JSON.stringify(home), () => {}) }
+    else if (onTasks) { open = !open; lastCursor = ''; pushState() }
     else win.webContents.send('poke', G.slotAt(dy, bots.length))
   })
   ipcMain.on('menu', () => { drag = null; menu().popup({ window: win }) })
   screen.on('display-metrics-changed', settle)
   screen.on('display-removed', settle)
 
-  setInterval(trackCursor, 33)
-  setInterval(pushState, 1000)
-  setInterval(keepOnTop, 5000)
+  const timers = [setInterval(trackCursor, 33), setInterval(pushState, 1000), setInterval(keepOnTop, 5000)]
+  // 窗口关闭到程序真正退出之间还有一小段时间，不能再碰已销毁的窗口
+  win.once('closed', () => {
+    timers.forEach(clearInterval)
+    screen.off('display-metrics-changed', settle)
+    screen.off('display-removed', settle)
+    tray.destroy()
+  })
   pushState()
 })
 app.on('window-all-closed', () => app.quit())

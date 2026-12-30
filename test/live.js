@@ -22,6 +22,7 @@ const root = path.join(__dirname, '..'), sleep = (ms) => new Promise((r) => setT
     const dir = path.join(root, 'shots'); fs.mkdirSync(dir, { recursive: true })
     const shot = async (n) => fs.writeFileSync(path.join(dir, n), Buffer.from(await run(`return (await w.webContents.capturePage()).toPNG().toString('base64')`), 'base64'))
     console.log('窗口', JSON.stringify(await run('return {bounds:w.getBounds(),置顶:w.isAlwaysOnTop(),visible:w.isVisible()}')))
+    await run('e.screen.getCursorScreenPoint=()=>({x:5,y:5})'); await sleep(200) // 不受真实鼠标影响
     console.log('启动后  ', await moods())
     await cursor(38, 50, true); await sleep(500); console.log('指着阿橘', await moods()); await shot('live-hover-claude.png')
     await cursor(38, 150, true); await sleep(500); console.log('指着小方', await moods()); await shot('live-hover-codex.png')
@@ -34,10 +35,17 @@ const root = path.join(__dirname, '..'), sleep = (ms) => new Promise((r) => setT
     const mouse = (type) => run(`w.webContents.sendInputEvent({type:'${type}',x:${L + 38},y:${G.PAD_Y + 50},button:'left',clickCount:1})`)
     await at(b0.x + L + 38, b0.y + G.PAD_Y + 50); await sleep(300); console.log('真实悬浮', await moods())
     await mouse('mouseDown'); await sleep(80); await mouse('mouseUp'); await sleep(200); console.log('真实点击', await moods())
+    // 点任务栏：展开，再点收起
+    const bar = async () => { const b = await run('return w.getBounds()'), s = await page('document.body.dataset.side'), x = G.capsuleLeft(s) + 38, y = G.tasksTop(size.capsuleH) + 16
+      await at(b.x + x, b.y + y); await sleep(150)
+      for (const type of ['mouseDown', 'mouseUp']) { await run(`w.webContents.sendInputEvent({type:'${type}',x:${x},y:${y},button:'left',clickCount:1})`); await sleep(80) }
+      await sleep(200); return page(`(()=>{const t=document.querySelector('#tasks');return (t.className||'收起')+' '+t.offsetWidth+'x'+t.offsetHeight+' '+t.querySelectorAll('.task').length+' 条 | 气泡:'+document.querySelector('#bubble').classList.contains('on')})()`) }
+    await shot('live-tasks-closed.png'); console.log('点任务栏', await bar()); await shot('live-tasks-open.png'); console.log('再点一次', await bar())
+    { const b = await run('return w.getBounds()'); await at(b.x + L + 38, b.y + G.PAD_Y + 50); await sleep(200) }
     await mouse('mouseDown'); await sleep(80); await at(300, 400); await sleep(150); await mouse('mouseUp'); await sleep(300)
     console.log('拖到左边', JSON.stringify(await run('return w.getBounds()')), '靠', await page('document.body.dataset.side'), '|', await moods())
     await shot('live-left.png'); await at(1500, 20); await sleep(200)
-    const st = (o) => run(`w.webContents.send('state',{idleSec:${o.idle || 0},bots:['claude','codex'].map(id=>({id,activity:'idle',problem:null,updatedAt:Date.now(),done:${!!o.done},reset:${!!o.reset},rows:[],remaining:${o.r ?? 50}}))})`)
+    const st = (o) => run(`w.webContents.send('state',{open:true,waiting:1,busy:1,more:2,tasks:[{owner:'claude',title:'整理评测报告',state:'waiting',doing:'正在运行命令：删除旧文件',at:Date.now()},{owner:'codex',title:'一个名字特别特别特别特别特别特别长的任务',state:'busy',doing:'正在运行命令 · 刚改了 a.py',at:Date.now()},{owner:'claude',title:'空闲任务',state:'idle',doing:null,at:Date.now()-2100000}],idleSec:${o.idle || 0},bots:['claude','codex'].map(id=>({id,activity:'idle',problem:null,updatedAt:Date.now(),done:${!!o.done},reset:${!!o.reset},rows:[],remaining:${o.r ?? 50}}))})`)
     await st({ done: true }); await sleep(420); console.log('完成任务', await moods()); await shot('live-done.png')
     await sleep(4500); await st({ reset: true, r: 100 }); await sleep(420); console.log('额度重置', await moods()); await shot('live-reset.png')
     await sleep(5000)

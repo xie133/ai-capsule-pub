@@ -16,6 +16,16 @@
 
 胶囊上的数字是**最紧的一档剩余额度**，例如 5 小时剩 93%、每周剩 91%，就显示 91%。低于 30% 变黄，低于 10% 变红。
 
+## 任务栏
+
+胶囊下方的小按钮显示有几个任务等你确认（黄点）、几个在运行（绿点）。点一下展开，再点收起。
+
+展开后列出 Claude 和 Codex 的任务：属于谁、叫什么、正在做什么。等你确认的在最上面，然后是运行中、空闲；最多 5 条，其余只报数量。
+
+- 空闲任务只列 24 小时内有活动的。Codex 自己派生的子任务，以及从 Claude 导入后没再用过的副本，都不列。
+- Codex 的命令在运行时是加密的，只能显示“正在运行命令”这类说明，外加刚做完的一步。
+- 不显示命令原文，免得把密钥露在屏幕上。
+
 ## 表情什么时候变
 
 | 表情 | 条件 |
@@ -35,8 +45,8 @@
 
 ## 数据从哪来
 
-- **Codex**：只读 `~/.codex/sessions` 里的日志，不联网，不读登录文件。额度只在你用 Codex 时更新，气泡会标明数据时间。
-- **Claude 状态**：读 `~/.claude/sessions` 里各会话的状态。
+- **Codex**：只读 `~/.codex/sessions` 里的日志和 `session_index.jsonl` 里的标题、`external_agent_session_imports.json` 里的导入记录，不联网，不读登录文件。额度只在你用 Codex 时更新，气泡会标明数据时间。
+- **Claude 状态和任务**：读 `~/.claude/sessions` 里各会话的状态，以及 `~/.claude/projects` 里会话记录的标题和当前操作。只在本机读，不外传。
 - **Claude 额度**：用 `~/.claude/.credentials.json` 里的登录向 `api.anthropic.com` 查询，每 5 分钟一次，任务结束后也会查。登录信息只在请求时读入内存，不保存、不写日志、不发往别处。这个接口没有公开承诺，以后可能变。
 - 登录过期时，由官方 `claude` 命令续期。续不了就提示你运行 `claude auth login`。
 
@@ -46,6 +56,8 @@
 npm test
 ```
 
-`npm run shots` 把所有表情存到 `shots/moods.png`；`node test/live.js` 启动真实窗口走一遍交互。
+`npm run shots` 把所有表情存到 `shots/moods.png`；`node test/live.js` 启动真实窗口走一遍交互；`node test/close.js` 检查关闭窗口时不报错。
 
-加新的 AI：在 `src/providers/` 写一个带 `poll()` 的类，在 `src/main.js` 的 `bots`、`src/ui/app.js` 的列表和 `src/ui/bot.js` 的 `CAST` 各加一项。
+加新的 AI：在 `src/providers/` 写一个带 `poll()` 的类（返回 `activity`、`tasks`、`windows`、`updatedAt`、`problem`），在 `src/main.js` 的 `bots`、`src/ui/app.js` 的列表和 `OWNERS`和 `src/ui/bot.js` 的 `CAST` 各加一项。
+
+Muse：muse.ai 的 App 没找到官方的用量接口，所以没接。Muse Code 命令行有 `muse usage`，以后用它时可以接。

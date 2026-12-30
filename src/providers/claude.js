@@ -1,5 +1,5 @@
 'use strict'
-// Claude：状态读 ~/.claude/sessions/<pid>.json；额度用本机登录向 Anthropic 查询。
+// Claude：状态读 ~/.claude/sessions/<pid>.json；任务标题和当前操作读 ~/.claude/projects 里的会话记录；额度用本机登录向 Anthropic 查询。
 // token 只在请求时读进内存，只发给 api.anthropic.com，不写文件、不进日志、不传给界面。
 // 过期时不自己刷新，交给官方 claude 命令处理，免得把命令行登录挤掉。
 const fs = require('node:fs')
@@ -7,6 +7,8 @@ const path = require('node:path')
 const os = require('node:os')
 const { execFile } = require('node:child_process')
 const { parseClaude } = require('../quota')
+const { Tail } = require('../tail')
+const { describeTool, clip, base, RECENT } = require('../tasks')
 
 const EVERY = 5 * 60e3
 const AFTER_TASK = 60e3
@@ -29,25 +31,92 @@ class ClaudeProvider {
     this.lastFetch = 0
     this.lastRenew = -Infinity
     this.running = false
+    this.logs = new Map()
+    this.lastScan = 0
   }
 
-  activity() {
+  // 还开着的会话
+  live() {
     let names
-    try { names = fs.readdirSync(path.join(this.home, 'sessions')) } catch { return 'idle' }
-    let state = 'idle'
-    for (const n of names) {
-      if (!/^\d+\.json$/.test(n)) continue
-      let s
-      try { s = JSON.parse(fs.readFileSync(path.join(this.home, 'sessions', n), 'utf8')) } catch { continue }
-      if (!s.status || !this.alive(s.pid)) continue
-      if (s.status === 'waiting') return 'waiting'
-      if (s.status === 'busy') state = 'busy'
-    }
-    return state
+    try { names = fs.readdirSync(path.join(this.home, 'sessions')) } catch { return [] }
+    return names.filter((n) => /^\d+\.json$/.test(n)).flatMap((n) => {
+      try {
+        const s = JSON.parse(fs.readFileSync(path.join(this.home, 'sessions', n), 'utf8'))
+        return s.status && this.alive(s.pid) ? [s] : []
+      } catch { return [] }
+    })
   }
 
-  poll() {
-    return { activity: this.activity(), windows: this.windows, updatedAt: this.updatedAt, problem: this.problem }
+  activity(live = this.live()) {
+    return ['waiting', 'busy'].find((x) => live.some((s) => s.status === x)) || 'idle'
+  }
+
+  takeLine(line, log) {
+    if (!/"type":"(user|assistant|ai-title|custom-title)"/.test(line)) return
+    let d
+    try { d = JSON.parse(line) } catch { return }
+    if (d.type === 'custom-title') log.custom = d.customTitle
+    else if (d.type === 'ai-title') log.title = d.aiTitle
+    if ((d.type !== 'user' && d.type !== 'assistant') || d.isSidechain) return
+    log.at = Math.max(log.at, Date.parse(d.timestamp) || 0)
+    log.cwd = d.cwd || log.cwd
+    const blocks = Array.isArray(d.message?.content) ? d.message.content : []
+    if (d.type === 'assistant') {
+      for (const b of blocks) if (b.type === 'tool_use') log.tools.set(b.id, describeTool(b.name, b.input))
+    } else {
+      const results = blocks.filter((b) => b.type === 'tool_result')
+      if (results.length) for (const b of results) log.tools.delete(b.tool_use_id)
+      else log.tools.clear() // 新的一轮，之前没结束的操作都作废
+    }
+  }
+
+  readLogs(now) {
+    if (now - this.lastScan > 15000) {
+      this.lastScan = now
+      const root = path.join(this.home, 'projects')
+      let dirs = []
+      try { dirs = fs.readdirSync(root) } catch {}
+      for (const dir of dirs) {
+        let names
+        try { names = fs.readdirSync(path.join(root, dir)) } catch { continue }
+        for (const n of names) {
+          const file = path.join(root, dir, n)
+          if (!n.endsWith('.jsonl') || this.logs.has(file)) continue
+          try {
+            const s = fs.statSync(file)
+            if (now - s.mtimeMs < RECENT) this.logs.set(file, { id: n.slice(0, -6), tail: new Tail(file, s.size), tools: new Map(), at: 0, title: null, custom: null, cwd: null })
+          } catch {}
+        }
+      }
+    }
+    for (const [file, log] of this.logs) {
+      try {
+        const s = fs.statSync(file)
+        if (now - s.mtimeMs > RECENT) this.logs.delete(file)
+        else log.tail.read(s.size, (l) => this.takeLine(l, log))
+      } catch { this.logs.delete(file) }
+    }
+  }
+
+  tasks(live, now) {
+    this.readLogs(now)
+    const logs = new Map([...this.logs.values()].filter((l) => l.at).map((l) => [l.id, l]))
+    const open = new Map(live.filter((s) => s.sessionId).map((s) => [s.sessionId, s]))
+    return [...new Set([...open.keys(), ...logs.keys()])].map((id) => {
+      const s = open.get(id), log = logs.get(id)
+      const state = s?.status === 'busy' || s?.status === 'waiting' ? s.status : 'idle'
+      const tool = log && [...log.tools.values()].pop()
+      return {
+        id, state, at: Math.max(log?.at || 0, log ? 0 : s.statusUpdatedAt || 0),
+        title: clip(log?.custom || log?.title || s?.name || base(log?.cwd || s?.cwd || '') || '未命名任务'),
+        doing: state === 'busy' ? tool || '正在思考' : state === 'waiting' ? tool || null : null
+      }
+    })
+  }
+
+  poll(now = Date.now()) {
+    const live = this.live()
+    return { activity: this.activity(live), tasks: this.tasks(live, now), windows: this.windows, updatedAt: this.updatedAt, problem: this.problem }
   }
 
   credentials() {
