@@ -3,6 +3,7 @@
   "productName": "AI 胶囊",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "桌面胶囊：看 Claude 和 Codex 的剩余额度，还有两个会看着你的小机器人",
   "main": "src/main.js",
   "scripts": {

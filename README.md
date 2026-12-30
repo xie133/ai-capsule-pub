@@ -61,3 +61,7 @@ npm test
 加新的 AI：在 `src/providers/` 写一个带 `poll()` 的类（返回 `activity`、`tasks`、`windows`、`updatedAt`、`problem`），在 `src/main.js` 的 `bots`、`src/ui/app.js` 的列表和 `OWNERS`和 `src/ui/bot.js` 的 `CAST` 各加一项。
 
 Muse：muse.ai 的 App 没找到官方的用量接口，所以没接。Muse Code 命令行有 `muse usage`，以后用它时可以接。
+
+## 许可证
+
+[MIT](LICENSE)，Copyright (c) 2026 xie133。
