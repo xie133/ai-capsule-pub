@@ -1,0 +1,6 @@
+body { background: #55504e; padding: 24px; overflow: visible; }
+#sheet { display: grid; grid-template-columns: repeat(12, 84px); gap: 10px; }
+#sheet .cell { background: var(--bg); border-radius: 20px; text-align: center; padding: 6px 0 8px; font-size: 12px; }
+#sheet .slot { height: 84px; }
+#cards { display: flex; gap: 24px; margin-top: 24px; align-items: flex-start; }
+#cards #bubble, #cards .card { position: relative; left: 0 !important; opacity: 1; visibility: visible; width: 248px; padding: 14px 16px; border-radius: 18px; background: var(--bg); }
